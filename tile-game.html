@@ -23,6 +23,8 @@
 
 <script>
 /*__EMBEDDED_ASSETS_START__*/
+/* After running embed-tile-assets.ps1 (-InPlace or default standalone build), this becomes an object of
+   data:image/bmp;base64,... URLs for open, intro, back, tile, pc1, pc2, pc3, win. */
 window.__TILE_EMBEDDED_ASSETS__ = null;
 /*__EMBEDDED_ASSETS_END__*/
 </script>
@@ -49,15 +51,12 @@ window.__TILE_EMBEDDED_ASSETS__ = null;
    * Edit these if sprites appear misaligned (depends on your BMP layout).
    */
   const SPR = {
-    guyFrame(f) {
-      const i = f & 3;
-      return { sx: i * CELL, sy: i * CELL };
-    },
-    block() { return { sx: 0, sy: 4 * CELL }; },
-    fill() { return { sx: 0, sy: 5 * CELL }; },
-    hole() { return { sx: 0, sy: 6 * CELL }; },
-    wall() { return { sx: 0, sy: 7 * CELL }; },
-    floor() { return { sx: 0, sy: 8 * CELL }; },
+    guyFrame(f) { return { sx: 1 + f * (CELL + 1), sy: 1 }; },
+    block() { return { sx: 1 + 0 * (CELL + 1), sy: 1 + 1 * (CELL + 1) }; },
+    fill() { return { sx: 1 + 1 * (CELL + 1), sy: 1 + 1 * (CELL + 1) }; },
+    hole() { return { sx: 1 + 0 * (CELL + 1), sy: 1 + 2 * (CELL + 1) }; },
+    wall() { return { sx: 1 + 1 * (CELL + 1), sy: 1 + 2 * (CELL + 1) }; },
+    floor() { return { sx: 1 + 2 * (CELL + 1), sy: 1 + 2 * (CELL + 1) }; },
   };
 
   function b64ToBytes(b64) {
@@ -86,8 +85,10 @@ window.__TILE_EMBEDDED_ASSETS__ = null;
   }
 
   function loadAssetUrl(name) {
-    const emb = typeof window.__TILE_EMBEDDED_ASSETS__ === 'object' && window.__TILE_EMBEDDED_ASSETS__;
-    if (emb && emb[name.toLowerCase()]) return emb[name.toLowerCase()];
+    const emb = window.__TILE_EMBEDDED_ASSETS__;
+    if (emb !== null && typeof emb === 'object' && emb[name.toLowerCase()]) {
+      return emb[name.toLowerCase()];
+    }
     return 'graphics/' + name + '.bmp';
   }
 
@@ -143,7 +144,7 @@ window.__TILE_EMBEDDED_ASSETS__ = null;
       var j = i * 4;
       var r = src.data[j], g = src.data[j + 1], b = src.data[j + 2], a = src.data[j + 3];
       if (a === 0) continue;
-      if (r === keyR && g === keyG && b === keyB) continue;
+      if (r === 0 && g === 0 && b === 0) continue;
       dest.data[j] = r;
       dest.data[j + 1] = g;
       dest.data[j + 2] = b;
@@ -581,7 +582,7 @@ window.__TILE_EMBEDDED_ASSETS__ = null;
     try {
       await loadAllImages();
     } catch (e) {
-      setErr('Could not load images. Add BMP files under graphics/ (open, intro, back, tile, pc1–pc3, win) or run embed-tile-assets.ps1 for a standalone page.');
+      setErr('Could not load images. Add BMP files under graphics/ or run .\\embed-tile-assets.ps1 (-InPlace embeds into this file; default writes tile-game-standalone.html).');
       return;
     }
 
