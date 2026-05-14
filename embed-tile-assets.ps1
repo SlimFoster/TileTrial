@@ -1,8 +1,8 @@
 # Embeds graphics/*.bmp as base64 data URLs into the HTML between /*__EMBEDDED_ASSETS_*__*/ markers.
 #
 # Usage:
-#   .\embed-tile-assets.ps1                     → writes tile-game-standalone.html (does not modify tile-game.html)
-#   .\embed-tile-assets.ps1 -InPlace             → replaces markers inside tile-game.html (optional -Backup)
+#   .\embed-tile-assets.ps1                     → writes tile-game-standalone.html (markers + inlines tile-game.js)
+#   .\embed-tile-assets.ps1 -InPlace             → replaces markers in tile-game.html only (tile-game.js stays external)
 #   .\embed-tile-assets.ps1 -OutFile my.html     → custom output path (ignored when -InPlace)
 #   .\embed-tile-assets.ps1 -Verbose             → extra detail (marker offsets, JSON size)
 #
@@ -93,7 +93,27 @@ $nl = [Environment]::NewLine
 $replacement = $markerStart + $nl + "window.__TILE_EMBEDDED_ASSETS__ = " + $json + ";" + $nl + $markerEnd
 $merged = $html.Substring(0, $i0) + $replacement + $html.Substring($i1 + $markerEnd.Length)
 $mergedMb = [math]::Round($merged.Length / 1MB, 3)
-Write-Log ('Merged HTML length: {0} characters ({1} MB)' -f $merged.Length, $mergedMb)
+Write-Log ('Merged HTML length (markers only): {0} characters ({1} MB)' -f $merged.Length, $mergedMb)
+
+$jsPath = Join-Path $root "tile-game.js"
+if (-not (Test-Path $jsPath)) {
+    Write-Log "tile-game.js not found at $jsPath" "ERROR"
+    throw "Missing tile-game.js (game logic must live next to tile-game.html)"
+}
+
+if (-not $InPlace) {
+    $jsContent = [System.IO.File]::ReadAllText($jsPath)
+    $jsKb = [math]::Round((Get-Item $jsPath).Length / 1KB, 2)
+    Write-Log ('Inlining tile-game.js ({0} KB) into standalone output' -f $jsKb)
+    $pattern = '<script\s+src="tile-game\.js"\s*>\s*</script>|<script\s+src="tile-game\.js"\s*/>'
+    if ($merged -notmatch $pattern) {
+        Write-Log "Could not find <script src=""tile-game.js""> in tile-game.html for inlining" "ERROR"
+        throw "tile-game.html must contain <script src=""tile-game.js""></script> for standalone build"
+    }
+    $inlineScript = "<script>`n" + $jsContent + "`n</script>"
+    $merged = [regex]::Replace($merged, $pattern, $inlineScript, 1)
+    Write-Log ('Merged length after JS inline: {0} characters ({1} MB)' -f $merged.Length, ([math]::Round($merged.Length / 1MB, 3)))
+}
 
 if ($InPlace) {
     if ($Backup) {

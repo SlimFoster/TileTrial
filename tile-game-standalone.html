@@ -31,30 +31,56 @@ window.__TILE_EMBEDDED_ASSETS__ = {"mintro":"data:image/bmp;base64,Qk02/gAAAAAAA
 (function () {
   'use strict';
 
-  /* Embedded ALLOVEM.LEV — optional: embed custom.lev in CUSTOM_LEVEL_B64 */
   const LEVEL_ALLOVEM_B64 =
     'BQMHBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAICAgICAAAAAAAAAAAAAAAAAAAAAgUBAQIAAAAAAAAAAAAAAAAAAAACAQQEAgACAgIAAAAAAAAAAAAAAAIBBAECAAIDAgAAAAAAAAAAAAAAAgICAQICAgMCAAAAAAAAAAAAAAAAAgIBAQEBAwIAAAAAAAAAAAAAAAACAQEBAgEBAgAAAAAAAAAAAAAAAAIBAQECAgICAAAAAAAAAAAAAAAAAgICAgIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAENAwAAAgICAgICAgAAAAAAAAAAAAAAAAACAQEBAQECAgICAgIAAAAAAAAAAAIBBAEBAQEBAQEBAgAAAAAAAAAAAgEBAQIBAgECAgECAAAAAAAAAAACAgIBAgECAQEBAQIAAAAAAAAAAAIBAQECAQIDAQIBAgAAAAAAAAAAAgECAQEBAQEBAgECAAAAAAAAAAACAQEBAgICAgECAQIAAAAAAAAAAAICAgEBAQEBAQEBAgAAAAAAAAAAAAACAgICAgECAQICAAAAAAAAAAAAAAAAAAACAQEBAgAAAAAAAAAAAAAAAAAAAAICAgICAAAAAAAAAAQICAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAICAgICAgICAgAAAAAAAAAAAAAAAgEBAQEBAQECAAAAAAAAAAAAAAACBAICAgEBAQIAAAAAAAAAAAACAgIBAQQBAQQBAgAAAAAAAAAAAAIBAQEBAgEEAQECAAAAAAAAAAAAAgEBAQECAQEBAgIAAAAAAAAAAAACAwMDAwICAgICAAAAAAAAAAAAAAICAgICAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQMCQAAAAICAgICAgICAgIAAAAAAAAAAAAAAgEBAQEBAQEBAgAAAAAAAAAAAAACAQICAgIBAgECAAAAAAAAAAAAAAIBAQEBAQEBAQICAgICAgIAAAICAgMCAgICAQIBAgEBAQEBAgAAAgEBAQIBAQIBAgICBAQEBAECAAACAQEBAQEBAQEBAQEBAQIBAQIAAgIBAgICAgECAQICAgEBAQEBAgACAwEBAgACAQIBAgECAgIBAgICAAIDAQECAAIBAQEBAQEBAgECAAAAAgMBAQIAAgICAgICAgEBAQIAAAACAgICAgAAAAAAAAACAgICAgAA/wEFAQECAwQFAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEFAQECAgIFAAAAAAAAAAAAAAAAAAAAAQEBAgEAAAAAAAAAAAAAAAAAAAAAAAMEAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==';
 
   const CUSTOM_LEVEL_B64 = '';
 
-  const W = 320, H = 200, CELL = 16, ROWS = 12, COLS = 20;
+  const W = 320;
+  const H = 200;
+  const CELL = 16;
+  const ROWS = 12;
+  const COLS = 20;
   const STORAGE_KEY = 'tileTrialBoxes_v1';
+
+  /** Grid cell values (tile.c). GUY is not stored on the grid in this port — drawn separately. */
+  const TILE = { FLOOR: 1, WALL: 2, HOLE: 3, BOX: 4, GUY: 5, FILL: 6 };
+  const DRAW = TILE;
+
+  const DIR = { UP: 1, RIGHT: 2, DOWN: 3, LEFT: 4 };
+
+  const LOAD = { OK: 0, ERR: 1, ALL_DONE: 2 };
 
   const canvas = document.getElementById('screen');
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   ctx.imageSmoothingEnabled = false;
 
+  /** BMP chroma: skip these RGB values when drawing “transparent” sprites. */
+  const KEY_R = 0;
+  const KEY_G = 0;
+  const KEY_B = 0;
+
+  /** 1px gutter between 16×16 cells in tile.bmp (matches PCX_Get_Sprite layout). */
+  const SHEET_GAP = 1;
+
+  function sheetSlot(col, row) {
+    const step = CELL + SHEET_GAP;
+    return { sx: 1 + col * step, sy: 1 + row * step };
+  }
+
   /**
    * Sprite rectangles in graphics/tile.bmp — mirrors PCX_Get_Sprite in tile.c.
-   * Edit these if sprites appear misaligned (depends on your BMP layout).
    */
   const SPR = {
-    guyFrame(f) { return { sx: 1 + f * (CELL + 1), sy: 1 }; },
-    block() { return { sx: 1 + 0 * (CELL + 1), sy: 1 + 1 * (CELL + 1) }; },
-    fill() { return { sx: 1 + 1 * (CELL + 1), sy: 1 + 1 * (CELL + 1) }; },
-    hole() { return { sx: 1 + 0 * (CELL + 1), sy: 1 + 2 * (CELL + 1) }; },
-    wall() { return { sx: 1 + 1 * (CELL + 1), sy: 1 + 2 * (CELL + 1) }; },
-    floor() { return { sx: 1 + 2 * (CELL + 1), sy: 1 + 2 * (CELL + 1) }; },
+    guyFrame(f) {
+      const i = f & 3;
+      return sheetSlot(i, 0);
+    },
+    block() { return sheetSlot(0, 1); },
+    fill() { return sheetSlot(1, 1); },
+    hole() { return sheetSlot(0, 2); },
+    wall() { return sheetSlot(1, 2); },
+    floor() { return sheetSlot(2, 2); },
   };
 
   function b64ToBytes(b64) {
@@ -65,17 +91,22 @@ window.__TILE_EMBEDDED_ASSETS__ = {"mintro":"data:image/bmp;base64,Qk02/gAAAAAAA
     return out;
   }
 
-  let assets = {};
+  const assets = {};
   const levelAllovem = b64ToBytes(LEVEL_ALLOVEM_B64);
   const levelCustom = b64ToBytes(CUSTOM_LEVEL_B64);
 
-  let sheet;
-  let backImg;
-  let guyx, guyy, boxnum, under, work;
-  let l = 1;
-  let currentLevel = 1;
-
-  const GuySprite = { currFrame: 2 };
+  const game = {
+    sheet: null,
+    backImg: null,
+    guyx: 0,
+    guyy: 0,
+    boxnum: 0,
+    under: null,
+    work: null,
+    l: 1,
+    currentLevel: 1,
+    guyFrame: 2,
+  };
 
   function setErr(msg) {
     const el = document.getElementById('err');
@@ -91,43 +122,31 @@ window.__TILE_EMBEDDED_ASSETS__ = {"mintro":"data:image/bmp;base64,Qk02/gAAAAAAA
   }
 
   function loadImage(name) {
-    return new Promise(function (resolve, reject) {
+    return new Promise((resolve, reject) => {
       const img = new Image();
-      img.onload = function () { resolve(img); };
-      img.onerror = function () { reject(new Error('Failed to load ' + name)); };
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('Failed to load ' + name));
       img.src = loadAssetUrl(name);
     });
   }
 
   function loadAllImages() {
-    var names = ['open', 'intro', 'back', 'tile', 'pc1', 'pc2', 'pc3', 'win'];
-    return Promise.all(names.map(function (n) {
-      return loadImage(n).then(function (img) { assets[n] = img; });
-    }));
+    const names = ['open', 'intro', 'back', 'tile', 'pc1', 'pc2', 'pc3', 'win'];
+    return Promise.all(names.map((n) => loadImage(n).then((img) => { assets[n] = img; })));
   }
 
   function delay(ms) {
-    return new Promise(function (r) { setTimeout(r, ms); });
+    return new Promise((r) => setTimeout(r, ms));
   }
 
   function drawBmpFull(img) {
     ctx.drawImage(img, 0, 0, W, H);
   }
 
-  var scratch = document.createElement('canvas');
+  const scratch = document.createElement('canvas');
   scratch.width = scratch.height = CELL;
-  var sctx = scratch.getContext('2d');
+  const sctx = scratch.getContext('2d');
 
-  /**
-   * Draws a 16x16 sprite to the canvas.
-   * @param {CanvasRenderingContext2D} dstCtx - The destination context.
-   * @param {HTMLImageElement} srcImg - The source image.
-   * @param {number} sx - The x-coordinate of the source rectangle.
-   * @param {number} sy - The y-coordinate of the source rectangle.
-   * @param {number} dx - The x-coordinate of the destination rectangle.
-   * @param {number} dy - The y-coordinate of the destination rectangle.
-   * @param {boolean} trans - Whether to transparently draw the sprite.
-   */
   function drawSprite16(dstCtx, srcImg, sx, sy, dx, dy, trans) {
     if (!trans) {
       dstCtx.drawImage(srcImg, sx, sy, CELL, CELL, dx, dy, CELL, CELL);
@@ -135,14 +154,16 @@ window.__TILE_EMBEDDED_ASSETS__ = {"mintro":"data:image/bmp;base64,Qk02/gAAAAAAA
     }
     sctx.clearRect(0, 0, CELL, CELL);
     sctx.drawImage(srcImg, sx, sy, CELL, CELL, 0, 0, CELL, CELL);
-    var src = sctx.getImageData(0, 0, CELL, CELL);
-    var dest = dstCtx.getImageData(dx, dy, CELL, CELL);
-    var keyR = src.data[0], keyG = src.data[1], keyB = src.data[2];
-    for (var i = 0; i < CELL * CELL; i++) {
-      var j = i * 4;
-      var r = src.data[j], g = src.data[j + 1], b = src.data[j + 2], a = src.data[j + 3];
+    const src = sctx.getImageData(0, 0, CELL, CELL);
+    const dest = dstCtx.getImageData(dx, dy, CELL, CELL);
+    for (let i = 0; i < CELL * CELL; i++) {
+      const j = i * 4;
+      const r = src.data[j];
+      const g = src.data[j + 1];
+      const b = src.data[j + 2];
+      const a = src.data[j + 3];
       if (a === 0) continue;
-      if (r === 0 && g === 0 && b === 0) continue;
+      if (r === KEY_R && g === KEY_G && b === KEY_B) continue;
       dest.data[j] = r;
       dest.data[j + 1] = g;
       dest.data[j + 2] = b;
@@ -151,13 +172,12 @@ window.__TILE_EMBEDDED_ASSETS__ = {"mintro":"data:image/bmp;base64,Qk02/gAAAAAAA
     dstCtx.putImageData(dest, dx, dy);
   }
 
-  /** Same two bytes as boxes.dat: meaning depends on active pack (tile.c nextlev). */
   function readBoxes(pack) {
     try {
-      var raw = localStorage.getItem(STORAGE_KEY);
-      var o = raw ? JSON.parse(raw) : {};
-      var b0 = typeof o.b0 === 'number' ? o.b0 : 1;
-      var b1 = typeof o.b1 === 'number' ? o.b1 : 1;
+      const raw = localStorage.getItem(STORAGE_KEY);
+      const o = raw ? JSON.parse(raw) : {};
+      const b0 = typeof o.b0 === 'number' ? o.b0 : 1;
+      const b1 = typeof o.b1 === 'number' ? o.b1 : 1;
       if (pack === 1) return { level: b0, other: b1 };
       return { level: b1, other: b0 };
     } catch (e) {
@@ -167,8 +187,8 @@ window.__TILE_EMBEDDED_ASSETS__ = {"mintro":"data:image/bmp;base64,Qk02/gAAAAAAA
 
   function writeBoxes(pack, level, other) {
     try {
-      var raw = localStorage.getItem(STORAGE_KEY);
-      var o = raw ? JSON.parse(raw) : {};
+      const raw = localStorage.getItem(STORAGE_KEY);
+      const o = raw ? JSON.parse(raw) : {};
       if (pack === 1) {
         o.b0 = level;
         o.b1 = other;
@@ -181,225 +201,294 @@ window.__TILE_EMBEDDED_ASSETS__ = {"mintro":"data:image/bmp;base64,Qk02/gAAAAAAA
   }
 
   function cloneGridFromLevel(buf, off) {
-    under = [];
-    work = [];
-    for (var y = 0; y < ROWS; y++) {
-      under[y] = [];
-      work[y] = [];
-      for (var x = 0; x < COLS; x++) {
-        var v = buf[off + y * COLS + x];
-        under[y][x] = v;
-        work[y][x] = v;
-        if (work[y][x] === 4) under[y][x] = 1;
-        else if (work[y][x] === 5) under[y][x] = work[y][x] = 1;
+    game.under = [];
+    game.work = [];
+    for (let y = 0; y < ROWS; y++) {
+      game.under[y] = [];
+      game.work[y] = [];
+      for (let x = 0; x < COLS; x++) {
+        const v = buf[off + y * COLS + x];
+        game.under[y][x] = v;
+        game.work[y][x] = v;
+        if (game.work[y][x] === TILE.BOX) game.under[y][x] = TILE.FLOOR;
+        else if (game.work[y][x] === TILE.GUY) game.under[y][x] = game.work[y][x] = TILE.FLOOR;
       }
     }
   }
 
   function fScreen() {
-    drawBmpFull(backImg);
-    for (var iy = 0; iy < ROWS; iy++) {
-      for (var ix = 0; ix < COLS; ix++) {
-        var t = work[iy][ix];
-        var px = ix * CELL, py = iy * CELL;
+    drawBmpFull(game.backImg);
+    for (let iy = 0; iy < ROWS; iy++) {
+      for (let ix = 0; ix < COLS; ix++) {
+        const t = game.work[iy][ix];
+        const px = ix * CELL;
+        const py = iy * CELL;
         switch (t) {
-          case 1:
-            drawSprite16(ctx, sheet, SPR.floor().sx, SPR.floor().sy, px, py, false);
+          case TILE.FLOOR:
+            drawSprite16(ctx, game.sheet, SPR.floor().sx, SPR.floor().sy, px, py, false);
             break;
-          case 2:
-            drawSprite16(ctx, sheet, SPR.wall().sx, SPR.wall().sy, px, py, true);
+          case TILE.WALL:
+            drawSprite16(ctx, game.sheet, SPR.wall().sx, SPR.wall().sy, px, py, true);
             break;
-          case 3:
-            drawSprite16(ctx, sheet, SPR.hole().sx, SPR.hole().sy, px, py, false);
+          case TILE.HOLE:
+            drawSprite16(ctx, game.sheet, SPR.hole().sx, SPR.hole().sy, px, py, false);
             break;
-          case 4:
-            drawSprite16(ctx, sheet, SPR.floor().sx, SPR.floor().sy, px, py, false);
-            drawSprite16(ctx, sheet, SPR.block().sx, SPR.block().sy, px, py, true);
+          case TILE.BOX:
+            drawSprite16(ctx, game.sheet, SPR.floor().sx, SPR.floor().sy, px, py, false);
+            drawSprite16(ctx, game.sheet, SPR.block().sx, SPR.block().sy, px, py, true);
             break;
-          case 6:
-            drawSprite16(ctx, sheet, SPR.fill().sx, SPR.fill().sy, px, py, false);
+          case TILE.FILL:
+            drawSprite16(ctx, game.sheet, SPR.fill().sx, SPR.fill().sy, px, py, false);
             break;
           default: break;
         }
       }
     }
-    var g = SPR.guyFrame(GuySprite.currFrame);
-    drawSprite16(ctx, sheet, g.sx, g.sy, guyx * CELL, guyy * CELL, true);
+    const g = SPR.guyFrame(game.guyFrame);
+    drawSprite16(ctx, game.sheet, g.sx, g.sy, game.guyx * CELL, game.guyy * CELL, true);
   }
 
   function draw(kind) {
-    var sx, sy, tr;
+    let sx;
+    let sy;
+    let tr;
     switch (kind) {
-      case 1: sx = SPR.floor().sx; sy = SPR.floor().sy; tr = false; break;
-      case 2: sx = SPR.wall().sx; sy = SPR.wall().sy; tr = true; break;
-      case 3: sx = SPR.hole().sx; sy = SPR.hole().sy; tr = false; break;
-      case 4: sx = SPR.block().sx; sy = SPR.block().sy; tr = true; break;
-      case 5: {
-        var gf = SPR.guyFrame(GuySprite.currFrame);
-        sx = gf.sx; sy = gf.sy; tr = true;
+      case DRAW.FLOOR: sx = SPR.floor().sx; sy = SPR.floor().sy; tr = false; break;
+      case DRAW.WALL: sx = SPR.wall().sx; sy = SPR.wall().sy; tr = true; break;
+      case DRAW.HOLE: sx = SPR.hole().sx; sy = SPR.hole().sy; tr = false; break;
+      case DRAW.BOX: sx = SPR.block().sx; sy = SPR.block().sy; tr = true; break;
+      case DRAW.GUY: {
+        const gf = SPR.guyFrame(game.guyFrame);
+        sx = gf.sx;
+        sy = gf.sy;
+        tr = true;
         break;
       }
-      case 6: sx = SPR.fill().sx; sy = SPR.fill().sy; tr = false; break;
+      case DRAW.FILL: sx = SPR.fill().sx; sy = SPR.fill().sy; tr = false; break;
       default: return;
     }
-    drawSprite16(ctx, sheet, sx, sy, guyx * CELL, guyy * CELL, tr);
+    drawSprite16(ctx, game.sheet, sx, sy, game.guyx * CELL, game.guyy * CELL, tr);
+  }
+
+  /** After push: box on “beyond”, guy stepped two cells; same draw order as tile.c. */
+  function animatePushVertical(dy) {
+    const u = game.under;
+    if (dy === -1) {
+      game.guyy -= 2;
+      draw(DRAW.BOX);
+      game.guyy++;
+      draw(u[game.guyy][game.guyx]);
+      draw(DRAW.GUY);
+      game.guyy++;
+      draw(u[game.guyy][game.guyx]);
+      game.guyy--;
+    } else {
+      game.guyy += 2;
+      draw(DRAW.BOX);
+      game.guyy--;
+      draw(u[game.guyy][game.guyx]);
+      draw(DRAW.GUY);
+      game.guyy--;
+      draw(u[game.guyy][game.guyx]);
+      game.guyy++;
+    }
+  }
+
+  function animatePushHorizontal(dx) {
+    const u = game.under;
+    if (dx === 1) {
+      game.guyx += 2;
+      draw(DRAW.BOX);
+      game.guyx--;
+      draw(u[game.guyy][game.guyx]);
+      draw(DRAW.GUY);
+      game.guyx--;
+      draw(u[game.guyy][game.guyx]);
+      game.guyx++;
+    } else {
+      game.guyx -= 2;
+      draw(DRAW.BOX);
+      game.guyx++;
+      draw(u[game.guyy][game.guyx]);
+      draw(DRAW.GUY);
+      game.guyx++;
+      draw(u[game.guyy][game.guyx]);
+      game.guyx--;
+    }
+  }
+
+  function animateHoleFillVertical(dy) {
+    const w = game.work;
+    const u = game.under;
+    if (dy === -1) {
+      game.boxnum--;
+      u[game.guyy - 2][game.guyx] = w[game.guyy - 2][game.guyx] = TILE.FILL;
+      w[game.guyy - 1][game.guyx] = u[game.guyy - 1][game.guyx];
+      game.guyy -= 2;
+      draw(DRAW.FILL);
+      game.guyy++;
+      draw(u[game.guyy][game.guyx]);
+      draw(DRAW.GUY);
+      game.guyy++;
+      draw(u[game.guyy][game.guyx]);
+      game.guyy--;
+    } else {
+      game.boxnum--;
+      u[game.guyy + 2][game.guyx] = w[game.guyy + 2][game.guyx] = TILE.FILL;
+      w[game.guyy + 1][game.guyx] = u[game.guyy + 1][game.guyx];
+      game.guyy += 2;
+      draw(DRAW.FILL);
+      game.guyy--;
+      draw(u[game.guyy][game.guyx]);
+      draw(DRAW.GUY);
+      game.guyy--;
+      draw(u[game.guyy][game.guyx]);
+      game.guyy++;
+    }
+  }
+
+  function animateHoleFillHorizontal(dx) {
+    const w = game.work;
+    const u = game.under;
+    if (dx === 1) {
+      game.boxnum--;
+      u[game.guyy][game.guyx + 2] = w[game.guyy][game.guyx + 2] = TILE.FILL;
+      w[game.guyy][game.guyx + 1] = u[game.guyy][game.guyx + 1];
+      game.guyx += 2;
+      draw(DRAW.FILL);
+      game.guyx--;
+      draw(u[game.guyy][game.guyx]);
+      draw(DRAW.GUY);
+      game.guyx--;
+      draw(u[game.guyy][game.guyx]);
+      game.guyx++;
+    } else {
+      game.boxnum--;
+      u[game.guyy][game.guyx - 2] = w[game.guyy][game.guyx - 2] = TILE.FILL;
+      w[game.guyy][game.guyx - 1] = u[game.guyy][game.guyx - 1];
+      game.guyx -= 2;
+      draw(DRAW.FILL);
+      game.guyx++;
+      draw(u[game.guyy][game.guyx]);
+      draw(DRAW.GUY);
+      game.guyx++;
+      draw(u[game.guyy][game.guyx]);
+      game.guyx--;
+    }
+  }
+
+  function tryMove(dx, dy, guyFrame) {
+    const w = game.work;
+    const u = game.under;
+    game.guyFrame = guyFrame;
+    draw(DRAW.GUY);
+
+    const nx = game.guyx + dx;
+    const ny = game.guyy + dy;
+    if (nx < 0 || nx >= COLS || ny < 0 || ny >= ROWS) return;
+
+    const t = w[ny][nx];
+    if (t === TILE.FLOOR || t === TILE.HOLE || t === TILE.FILL) {
+      draw(w[game.guyy][game.guyx]);
+      game.guyx = nx;
+      game.guyy = ny;
+      draw(DRAW.GUY);
+      return;
+    }
+
+    if (t !== TILE.BOX) return;
+
+    const bx = game.guyx + 2 * dx;
+    const by = game.guyy + 2 * dy;
+    if (bx < 0 || bx >= COLS || by < 0 || by >= ROWS) return;
+
+    const beyond = w[by][bx];
+    if (beyond === TILE.FLOOR || beyond === TILE.FILL) {
+      w[by][bx] = TILE.BOX;
+      w[ny][nx] = u[ny][nx];
+      if (dy !== 0) animatePushVertical(dy);
+      else animatePushHorizontal(dx);
+      return;
+    }
+    if (beyond === TILE.HOLE) {
+      if (dy !== 0) animateHoleFillVertical(dy);
+      else animateHoleFillHorizontal(dx);
+    }
   }
 
   function move(dir) {
     switch (dir) {
-      case 1: {
-        GuySprite.currFrame = 0;
-        draw(5);
-        if (guyy > 0) {
-          var t = work[guyy - 1][guyx];
-          if (t === 1 || t === 3 || t === 6) {
-            draw(work[guyy][guyx]);
-            guyy--;
-            draw(5);
-          } else if (t === 4 && guyy > 1) {
-            var u = work[guyy - 2][guyx];
-            if (u === 1 || u === 6) {
-              work[guyy - 2][guyx] = 4;
-              work[guyy - 1][guyx] = under[guyy - 1][guyx];
-              guyy -= 2;
-              draw(4); guyy++;
-              draw(under[guyy][guyx]); draw(5); guyy++;
-              draw(under[guyy][guyx]); guyy--;
-            } else if (u === 3) {
-              boxnum--;
-              under[guyy - 2][guyx] = work[guyy - 2][guyx] = 6;
-              work[guyy - 1][guyx] = under[guyy - 1][guyx];
-              guyy -= 2;
-              draw(6); guyy++;
-              draw(under[guyy][guyx]); draw(5); guyy++;
-              draw(under[guyy][guyx]); guyy--;
-            }
-          }
-        }
-        break;
-      }
-      case 2:
-        GuySprite.currFrame = 1;
-        draw(5);
-        if (guyx < COLS - 1) {
-          var t = work[guyy][guyx + 1];
-          if (t === 1 || t === 3 || t === 6) {
-            draw(work[guyy][guyx]);
-            guyx++;
-            draw(5);
-          } else if (t === 4 && guyx < COLS - 2) {
-            var u = work[guyy][guyx + 2];
-            if (u === 1 || u === 6) {
-              work[guyy][guyx + 2] = 4;
-              work[guyy][guyx + 1] = under[guyy][guyx + 1];
-              guyx += 2;
-              draw(4); guyx--;
-              draw(under[guyy][guyx]); draw(5); guyx--;
-              draw(under[guyy][guyx]); guyx++;
-            } else if (u === 3) {
-              boxnum--;
-              under[guyy][guyx + 2] = work[guyy][guyx + 2] = 6;
-              work[guyy][guyx + 1] = under[guyy][guyx + 1];
-              guyx += 2;
-              draw(6); guyx--;
-              draw(under[guyy][guyx]); draw(5); guyx--;
-              draw(under[guyy][guyx]); guyx++;
-            }
-          }
-        }
-        break;
-      case 3:
-        GuySprite.currFrame = 2;
-        draw(5);
-        if (guyy < ROWS - 1) {
-          var t3 = work[guyy + 1][guyx];
-          if (t3 === 1 || t3 === 3 || t3 === 6) {
-            draw(work[guyy][guyx]);
-            guyy++;
-            draw(5);
-          } else if (t3 === 4 && guyy < ROWS - 2) {
-            var u3 = work[guyy + 2][guyx];
-            if (u3 === 1 || u3 === 6) {
-              work[guyy + 2][guyx] = 4;
-              work[guyy + 1][guyx] = under[guyy + 1][guyx];
-              guyy += 2;
-              draw(4); guyy--;
-              draw(under[guyy][guyx]); draw(5); guyy--;
-              draw(under[guyy][guyx]); guyy++;
-            } else if (u3 === 3) {
-              boxnum--;
-              under[guyy + 2][guyx] = work[guyy + 2][guyx] = 6;
-              work[guyy + 1][guyx] = under[guyy + 1][guyx];
-              guyy += 2;
-              draw(6); guyy--;
-              draw(under[guyy][guyx]); draw(5); guyy--;
-              draw(under[guyy][guyx]); guyy++;
-            }
-          }
-        }
-        break;
-      case 4:
-        GuySprite.currFrame = 3;
-        draw(5);
-        if (guyx > 0) {
-          var t4 = work[guyy][guyx - 1];
-          if (t4 === 1 || t4 === 3 || t4 === 6) {
-            draw(work[guyy][guyx]);
-            guyx--;
-            draw(5);
-          } else if (t4 === 4 && guyx > 1) {
-            var u4 = work[guyy][guyx - 2];
-            if (u4 === 1 || u4 === 6) {
-              work[guyy][guyx - 2] = 4;
-              work[guyy][guyx - 1] = under[guyy][guyx - 1];
-              guyx -= 2;
-              draw(4); guyx++;
-              draw(under[guyy][guyx]); draw(5); guyx++;
-              draw(under[guyy][guyx]);               guyx--;
-            } else if (u4 === 3) {
-              boxnum--;
-              under[guyy][guyx - 2] = work[guyy][guyx - 2] = 6;
-              work[guyy][guyx - 1] = under[guyy][guyx - 1];
-              guyx -= 2;
-              draw(6); guyx++;
-              draw(under[guyy][guyx]); draw(5); guyx++;
-              draw(under[guyy][guyx]); guyx--;
-            }
-          }
-        }
-        break;
+      case DIR.UP: tryMove(0, -1, 0); break;
+      case DIR.RIGHT: tryMove(1, 0, 1); break;
+      case DIR.DOWN: tryMove(0, 1, 2); break;
+      case DIR.LEFT: tryMove(-1, 0, 3); break;
       default: break;
     }
   }
 
-  function dissolveThen(onDone) {
-    var tmp = document.createElement('canvas');
+  /**
+   * Scattered dissolve: sample random coords and paint 1px from RGBA buffer (DOS tile.c style).
+   * @param {Uint8ClampedArray} rgba - getImageData(...).data for W×H
+   * @param {{ outerEnd: number, innerEnd: number, rafFrames: number }} opts
+   */
+  function paintDissolveFromRgba(rgba, opts) {
+    const outerEnd = opts.outerEnd;
+    const innerEnd = opts.innerEnd;
+    const rafFrames = opts.rafFrames;
+    let frame = 0;
+    return new Promise((resolve) => {
+      function tick() {
+        frame++;
+        for (let index = 1; index < outerEnd; index++) {
+          for (let nest = 1; nest < innerEnd; nest++) {
+            const x = (Math.random() * (index << 4) | 0) + 160 - (index << 3);
+            const y = (Math.random() * (index * 10) | 0) + 100 - (index * 5);
+            if (x < 0 || x >= W || y < 0 || y >= H) continue;
+            const ox = (y * W + x) * 4;
+            ctx.fillStyle = 'rgb(' + rgba[ox] + ',' + rgba[ox + 1] + ',' + rgba[ox + 2] + ')';
+            ctx.fillRect(x, y, 1, 1);
+          }
+        }
+        if (frame < rafFrames) requestAnimationFrame(tick);
+        else resolve();
+      }
+      tick();
+    });
+  }
+
+  function rgbaFromCanvasImage(img) {
+    const tmp = document.createElement('canvas');
     tmp.width = W;
     tmp.height = H;
-    var t = tmp.getContext('2d');
-    t.drawImage(backImg, 0, 0, W, H);
-    var pix = t.getImageData(0, 0, W, H).data;
-    var frame = 0;
-    function tick() {
-      frame++;
-      for (var index = 1; index < 25; index++) {
-        for (var nest = 1; nest < 800; nest++) {
-          var x = (Math.random() * (index << 4) | 0) + 160 - (index << 3);
-          var y = (Math.random() * (index * 10) | 0) + 100 - (index * 5);
-          if (x < 0 || x >= W || y < 0 || y >= H) continue;
-          var ox = (y * W + x) * 4;
-          ctx.fillStyle = 'rgb(' + pix[ox] + ',' + pix[ox + 1] + ',' + pix[ox + 2] + ')';
-          ctx.fillRect(x, y, 1, 1);
-        }
+    const t = tmp.getContext('2d');
+    t.drawImage(img, 0, 0, W, H);
+    return t.getImageData(0, 0, W, H).data;
+  }
+
+  /** One-shot scatter (original win screen: full loops in a single frame). */
+  function scatterPixelsSync(rgba, outerEnd, innerEnd) {
+    for (let loop = 1; loop < outerEnd; loop++) {
+      for (let nest = 1; nest < innerEnd; nest++) {
+        const x = (Math.random() * (loop << 4) | 0) + 160 - (loop << 3);
+        const y = (Math.random() * (loop * 10) | 0) + 100 - (loop * 5);
+        if (x < 0 || x >= W || y < 0 || y >= H) continue;
+        const o = (y * W + x) * 4;
+        ctx.fillStyle = 'rgb(' + rgba[o] + ',' + rgba[o + 1] + ',' + rgba[o + 2] + ')';
+        ctx.fillRect(x, y, 1, 1);
       }
-      if (frame < 8) requestAnimationFrame(tick);
-      else onDone();
     }
-    tick();
+  }
+
+  function dissolveThen() {
+    return paintDissolveFromRgba(rgbaFromCanvasImage(game.backImg), {
+      outerEnd: 25,
+      innerEnd: 800,
+      rafFrames: 8,
+    });
   }
 
   function waitKey() {
-    return new Promise(function (resolve) {
+    return new Promise((resolve) => {
       function onKey() {
         window.removeEventListener('keydown', onKey);
         resolve();
@@ -409,54 +498,51 @@ window.__TILE_EMBEDDED_ASSETS__ = {"mintro":"data:image/bmp;base64,Qk02/gAAAAAAA
   }
 
   function loadLevel(levelNum) {
-    var buf = l === 1 ? levelAllovem : levelCustom;
+    const buf = game.l === 1 ? levelAllovem : levelCustom;
     if (!buf || buf.length < 4) {
-      setErr(l === 2 ? 'Custom levels not embedded. Set CUSTOM_LEVEL_B64 or choose the campaign.' : 'Missing level data.');
-      return 1;
+      setErr(game.l === 2 ? 'Custom levels not embedded. Set CUSTOM_LEVEL_B64 or choose the campaign.' : 'Missing level data.');
+      return LOAD.ERR;
     }
-    var numlevs = buf[0];
+    const numlevs = buf[0];
     if (levelNum - 1 > numlevs) {
-      return 2;
+      return LOAD.ALL_DONE;
     }
-    var off = 1 + (levelNum - 1) * 243;
-    boxnum = buf[off];
-    guyx = buf[off + 1] - 1;
-    guyy = buf[off + 2] - 1;
+    const off = 1 + (levelNum - 1) * 243;
+    game.boxnum = buf[off];
+    game.guyx = buf[off + 1] - 1;
+    game.guyy = buf[off + 2] - 1;
     cloneGridFromLevel(buf, off + 3);
-    drawBmpFull(backImg);
+    drawBmpFull(game.backImg);
     fScreen();
-    return 0;
+    return LOAD.OK;
   }
 
   function showWinScreen() {
     drawBmpFull(assets.win);
-    var tmp = document.createElement('canvas');
-    tmp.width = W;
-    tmp.height = H;
-    var wctx = tmp.getContext('2d');
-    wctx.drawImage(assets.win, 0, 0, W, H);
-    var winData = wctx.getImageData(0, 0, W, H).data;
-    for (var loop = 1; loop < 25; loop++) {
-      for (var nest = 1; nest < 6000; nest++) {
-        var x = (Math.random() * (loop << 4) | 0) + 160 - (loop << 3);
-        var y = (Math.random() * (loop * 10) | 0) + 100 - (loop * 5);
-        if (x < 0 || x >= W || y < 0 || y >= H) continue;
-        var o = (y * W + x) * 4;
-        ctx.fillStyle = 'rgb(' + winData[o] + ',' + winData[o + 1] + ',' + winData[o + 2] + ')';
-        ctx.fillRect(x, y, 1, 1);
-      }
-    }
+    scatterPixelsSync(rgbaFromCanvasImage(assets.win), 25, 6000);
     drawBmpFull(assets.win);
   }
 
-  var menuSel = 0;
+  /** Reset campaign level to 1 after all levels cleared; preserve other pack’s progress byte. */
+  function resetPackProgressAfterWin() {
+    const bx = readBoxes(game.l);
+    writeBoxes(game.l, 1, bx.other);
+  }
+
+  async function runWinFlow() {
+    showWinScreen();
+    resetPackProgressAfterWin();
+    await waitKey();
+  }
+
+  let menuSel = 0;
   function drawMenu() {
-    var pics = [assets.pc1, assets.pc2, assets.pc3];
+    const pics = [assets.pc1, assets.pc2, assets.pc3];
     drawBmpFull(pics[menuSel]);
   }
 
   function menue() {
-    return new Promise(function (resolve) {
+    return new Promise((resolve) => {
       menuSel = 0;
       drawMenu();
       function onKey(e) {
@@ -470,11 +556,11 @@ window.__TILE_EMBEDDED_ASSETS__ = {"mintro":"data:image/bmp;base64,Qk02/gAAAAAAA
           e.preventDefault();
         } else if (e.key === 'Enter') {
           window.removeEventListener('keydown', onKey);
-          if (menuSel === 0) { l = 1; resolve(0); }
+          if (menuSel === 0) { game.l = 1; resolve(0); }
           else if (menuSel === 1) {
             alert('The DOS level editor (maker.exe) is not included in this browser port.');
             resolve(2);
-          } else { l = 2; resolve(0); }
+          } else { game.l = 2; resolve(0); }
         } else if (e.key === 'Escape') {
           window.removeEventListener('keydown', onKey);
           resolve(1);
@@ -484,111 +570,112 @@ window.__TILE_EMBEDDED_ASSETS__ = {"mintro":"data:image/bmp;base64,Qk02/gAAAAAAA
     });
   }
 
-  var playing = false;
-  var gameKeyHandler = null;
+  let playing = false;
+  let gameKeyHandler = null;
 
-  function runPlaySession() {
-    return new Promise(function (resolve) {
-      sheet = assets.tile;
-      backImg = assets.back;
-      var b = readBoxes(l);
-      currentLevel = b.level;
-      drawBmpFull(backImg);
+  async function runPlaySession() {
+    game.sheet = assets.tile;
+    game.backImg = assets.back;
+    const b = readBoxes(game.l);
+    game.currentLevel = b.level;
+    drawBmpFull(game.backImg);
 
-      function finishSession() {
-        playing = false;
-        if (gameKeyHandler) {
-          window.removeEventListener('keydown', gameKeyHandler);
-          gameKeyHandler = null;
-        }
-        resolve();
+    let resolveSession;
+    const sessionDone = new Promise((r) => { resolveSession = r; });
+    let sessionEnded = false;
+
+    function endSession() {
+      if (sessionEnded) return;
+      sessionEnded = true;
+      playing = false;
+      if (gameKeyHandler) {
+        window.removeEventListener('keydown', gameKeyHandler);
+        gameKeyHandler = null;
       }
+      resolveSession();
+    }
 
-      function advanceOrReload(sameLevel) {
-        dissolveThen(function () {
-          drawBmpFull(backImg);
-          var code;
-          if (sameLevel) {
-            code = loadLevel(currentLevel);
-          } else {
-            var bx = readBoxes(l);
-            if (l === 1) writeBoxes(l, currentLevel + 1, bx.other);
-            else writeBoxes(l, bx.other, currentLevel + 1);
-            currentLevel++;
-            code = loadLevel(currentLevel);
-          }
-          if (code === 1) finishSession();
-          else if (code === 2) {
-            showWinScreen();
-            var bxWin = readBoxes(l);
-            if (l === 1) writeBoxes(1, 1, bxWin.other);
-            else writeBoxes(2, 1, bxWin.other);
-            waitKey().then(finishSession);
-          } else GuySprite.currFrame = 2;
-        });
+    const advanceOrReload = async (sameLevel) => {
+      await dissolveThen();
+      drawBmpFull(game.backImg);
+      let code;
+      if (sameLevel) {
+        code = loadLevel(game.currentLevel);
+      } else {
+        const bx = readBoxes(game.l);
+        if (game.l === 1) writeBoxes(game.l, game.currentLevel + 1, bx.other);
+        else writeBoxes(game.l, bx.other, game.currentLevel + 1);
+        game.currentLevel++;
+        code = loadLevel(game.currentLevel);
       }
+      if (code === LOAD.ERR) endSession();
+      else if (code === LOAD.ALL_DONE) {
+        await runWinFlow();
+        endSession();
+      } else game.guyFrame = 2;
+    };
 
-      var code0 = loadLevel(currentLevel);
-      if (code0 === 1) {
-        resolve();
+    const code0 = loadLevel(game.currentLevel);
+    if (code0 === LOAD.ERR) {
+      endSession();
+      await sessionDone;
+      return;
+    }
+    if (code0 === LOAD.ALL_DONE) {
+      await runWinFlow();
+      endSession();
+      await sessionDone;
+      return;
+    }
+    game.guyFrame = 2;
+    playing = true;
+
+    gameKeyHandler = (e) => {
+      if (!playing) return;
+      const k = e.key;
+      if (k === 'ArrowUp') { move(DIR.UP); e.preventDefault(); }
+      else if (k === 'ArrowRight') { move(DIR.RIGHT); e.preventDefault(); }
+      else if (k === 'ArrowDown') { move(DIR.DOWN); e.preventDefault(); }
+      else if (k === 'ArrowLeft') { move(DIR.LEFT); e.preventDefault(); }
+      else if (k === 'r' || k === 'R') {
+        void advanceOrReload(true);
+        e.preventDefault();
+        return;
+      } else if (k === 's' || k === 'S') {
+        const bs = readBoxes(game.l);
+        writeBoxes(game.l, 1, bs.other);
+        game.currentLevel = 1;
+        void advanceOrReload(true);
+        e.preventDefault();
+        return;
+      } else if (k === 'Escape') {
+        endSession();
+        e.preventDefault();
         return;
       }
-      if (code0 === 2) {
-        showWinScreen();
-        var bxW = readBoxes(l);
-        if (l === 1) writeBoxes(1, 1, bxW.other);
-        else writeBoxes(2, 1, bxW.other);
-        waitKey().then(resolve);
-        return;
+
+      if (game.boxnum <= 0) {
+        void advanceOrReload(false);
       }
-      GuySprite.currFrame = 2;
-      playing = true;
+    };
+    window.addEventListener('keydown', gameKeyHandler);
 
-      gameKeyHandler = function (e) {
-        if (!playing) return;
-        var k = e.key;
-        if (k === 'ArrowUp') { move(1); e.preventDefault(); }
-        else if (k === 'ArrowRight') { move(2); e.preventDefault(); }
-        else if (k === 'ArrowDown') { move(3); e.preventDefault(); }
-        else if (k === 'ArrowLeft') { move(4); e.preventDefault(); }
-        else if (k === 'r' || k === 'R') {
-          advanceOrReload(true);
-          e.preventDefault();
-          return;
-        } else if (k === 's' || k === 'S') {
-          var bs = readBoxes(l);
-          writeBoxes(l, 1, bs.other);
-          currentLevel = 1;
-          advanceOrReload(true);
-          e.preventDefault();
-          return;
-        } else if (k === 'Escape') {
-          finishSession();
-          e.preventDefault();
-          return;
-        }
-
-        if (boxnum <= 0) {
-          advanceOrReload(false);
-        }
-      };
-      window.addEventListener('keydown', gameKeyHandler);
-    });
+    await sessionDone;
   }
 
   async function main() {
     try {
       await loadAllImages();
     } catch (e) {
-      setErr('Could not load images. Add BMP files under graphics/ or run .\\embed-tile-assets.ps1 (-InPlace embeds into this file; default writes tile-game-standalone.html).');
+      setErr('Could not load images. Add BMP files under graphics/ or run .\\embed-tile-assets.ps1 (-InPlace embeds into tile-game.html; default writes tile-game-standalone.html).');
       return;
     }
 
-    while (true) {
+    for (;;) {
       drawBmpFull(assets.open);
       await delay(2000);
 
-      var ret = await menue();
+      const ret = await menue();
       if (ret === 1) continue;
       if (ret === 2) continue;
 
@@ -601,6 +688,8 @@ window.__TILE_EMBEDDED_ASSETS__ = {"mintro":"data:image/bmp;base64,Qk02/gAAAAAAA
 
   main();
 })();
-  </script>
+
+
+</script>
 </body>
 </html>
